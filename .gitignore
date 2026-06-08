@@ -1,0 +1,18 @@
+# Виртуальное окружение
+venv/
+.venv/
+env/
+
+# База данных SQLite
+*.db
+*.db-journal
+
+# Переменные окружения и секреты
+.env
+
+# Кэш Python
+__pycache__/
+*.pyc
+
+# Кэш Streamlit
+.streamlit/
