@@ -143,10 +143,45 @@ with tab3:
                     if not candidates:
                         st.info("В эту вакансию еще не загружали резюме.")
                     else:
-                        st.write(f"Найдено кандидатов: {len(candidates)}")
+                        # st.write(f"Найдено кандидатов: {len(candidates)}")
 
                         # превращаем список кандидатов (JSON) в DataFrame (таблицу Pandas)
                         df = pd.DataFrame(candidates)
+                        total_cvs = len(df)
+                        avg_score = int(df['score'].mean()) # считаем средний балл воронки
+
+                        # метрики
+                        col1, col2 = st.columns(2)
+                        with col1:
+                            st.metric(label="Всего резюме обработано", value=total_cvs)
+                        with col2:
+                            # подсвечиваем средний балл цветом в зависимости от качества кандидатов
+                            st.metric(label="Средний балл оценки", value=f"{avg_score} / 100")
+                        
+                        st.markdown("### Распределение оценок кандидатов")
+
+                        # делаем красивую группировку по диапазонам баллов для графика
+                        bins = [0, 50, 80, 100]
+                        labels = ['Не подходит (<50)', 'Можно рассмотреть (50-80)', 'Рекомендуется (80+)']
+                        cat_type = pd.api.types.CategoricalDtype(categories=labels, ordered=True)
+
+                        # добавляем в DataFrame колонку с категорией
+                        df['Категория'] = pd.cut(df['score'], bins=bins, labels=labels, include_lowest=True)
+                        df['Категория'] = df['Категория'].astype(cat_type)
+
+                        # упорядываем тип
+                        chart_data = df['Категория'].value_counts().reindex(labels).reset_index()
+                        chart_data.columns = ['Статус соответсвия', 'Количество кандидатов']
+
+                        # отрисовываем горизонтальный столбчатый график прямо в Streamlit
+                        st.bar_chart(
+                            data = chart_data,
+                            x='Статус соответсвия',
+                            y='Количество кандидатов',
+                            color='#ff4b4b',
+                            width='stretch'
+                        )
+                        st.markdown("---")
 
                         # переименовываем колонки для красоты в Excel и выбираем нужные
                         df_excel = df[['name', 'score', 'summary']].rename(columns={
