@@ -1,5 +1,7 @@
 import streamlit as st
 import httpx
+import pandas as pd
+import io
 
 FASTAPI_URL = "http://127.0.0.1:8000"
 
@@ -125,10 +127,12 @@ with tab3:
     if not vacancies_list:
         st.info("Нет созданных вакансий для отображения аналитики.")
     else:
+        # создаем словарь для выпадающего списка
         vacancy_options_3 = {f"{v['title']} (ID: {v['id']})": v['id'] for v in vacancies_list}
         selected_vac_name_3 = st.selectbox("Выберите вакансию для просмотра результатов", options=list(vacancy_options_3.keys()), key="search_box")
         search_vacancy_id = vacancy_options_3[selected_vac_name_3]
 
+        # кнопка для отображения на экране
         if st.button("Показать кандидатов"):
             try:
                 response = httpx.get(f"{FASTAPI_URL}/vacancies/{search_vacancy_id}/candidates")
@@ -140,6 +144,33 @@ with tab3:
                         st.info("В эту вакансию еще не загружали резюме.")
                     else:
                         st.write(f"Найдено кандидатов: {len(candidates)}")
+
+                        # превращаем список кандидатов (JSON) в DataFrame (таблицу Pandas)
+                        df = pd.DataFrame(candidates)
+
+                        # переименовываем колонки для красоты в Excel и выбираем нужные
+                        df_excel = df[['name', 'score', 'summary']].rename(columns={
+                            'name':'ФИО Кандидата',
+                            'score': 'Рейтинг ИИ (0-100)',
+                            'summary': 'Заключение искусственного интелекта'
+                        })
+
+                        # генерируем Excel-файл в оперативной памяти (в байтовом потоке)
+                        buffer = io.BytesIO()
+                        with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
+                            df_excel.to_excel(writer, index=False, sheet_name='Кандидаты')
+                        
+                        # сбрасываем указатель потока в начало
+                        buffer.seek(0)
+
+                        # специальная кнопка Streamlit для скачивания бинарных файлов
+                        st.download_button(
+                            label="📥 Скачать отчет в Excel",
+                            data=buffer,
+                            file_name=f"candidates_vacancy_{search_vacancy_id}.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        )
+                        st.markdown("---")
 
                         # переводим список словарей в красивую таблицу Streamlit
                         for idx, candidate in enumerate(candidates):
