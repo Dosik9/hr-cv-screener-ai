@@ -4,7 +4,7 @@ from app.database import engine, Base, get_db
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from app.models import Vacancy, Candidate
-from app.schemas import VacancyCreate, VacancyResponse
+from app.schemas import VacancyCreate, VacancyResponse, CandidateResponse
 from app.services import parse_cv_file, analyze_cv_with_llm
 
 @asynccontextmanager
@@ -91,3 +91,27 @@ async def upload_cv(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Ошибка при обработке файла: {str(e)}")
     
+
+ # Вывод списка кандидатов    
+@app.get("/vacancies/{vacancy_id}/candidates", response_model=list[CandidateResponse])
+async def get_vacancy_candidates(vacancy_id: int, db: AsyncSession = Depends(get_db)):
+    """возвращает список всех кандидатов, привязанных к конкретной вакансии"""
+    # проверяем есть ли вакансия
+    vac_result = await db.execute(select(Vacancy).where(Vacancy.id == vacancy_id))
+    if not vac_result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Вакансия не найдена")
+    
+    # берем кандидатов, сортируя их по баллам от высшего к низшему
+    cand_result = await db.execute(
+        select(Candidate)
+        .where(Candidate.vacancy_id == vacancy_id)
+        .order_by(Candidate.score.desc())
+    )
+    return cand_result.scalars().all()
+
+@app.get("/vacancies", response_model=list[VacancyResponse])
+async def get_all_vacancies(db: AsyncSession = Depends(get_db)):
+    """возвращает список всех созданных вакансий"""
+    result = await db.execute(select(Vacancy))
+    return result.scalars().all()
+

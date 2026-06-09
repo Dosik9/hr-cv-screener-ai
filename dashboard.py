@@ -8,8 +8,25 @@ st.set_page_config(page_title="AI HR Screener", layout = "wide")
 st.title("💼 AI HR CV Screener — Панель управления")
 st.write("Автоматизируйте первичный отбор кандидатов с помощью локального ИИ.")
 
+# вспомогательныя функция для получения списка вакансий с бэкенда
+def fetch_vacancies():
+    try:
+        response = httpx.get(f"{FASTAPI_URL}/vacancies")
+        if response.status_code == 200:
+            return response.json()
+    
+    except Exception as e:
+        st.error(f"Не удалось загрузить вакансии: {e}")
+    
+    return []
+
+
+# загружаем актуальный список вакансий при каждом обновлении страницы
+vacancies_list = fetch_vacancies()
+
+
 # разделяем интерфейс на две вкладки 
-tab1, tab2 = st.tabs(["🆕 Создать вакансию", "📄 Загрузить резюме"])
+tab1, tab2, tab3 = st.tabs(["🆕 Создать вакансию", "📄 Загрузить резюме", "📊 Список кандидатов"])
 
 # *********** вкладка 1: создание вакансии **********
 with tab1:
@@ -37,54 +54,103 @@ with tab1:
                 if response.status_code == 200:
                     res_data = response.json()
                     st.success(f"Вакансия '{res_data['title']}' успешно создана с ID: {res_data['id']}! 🎉")
+                    # st.rerun() # перезапускаем интерфейс, чтобы выподающие списки сразу обнавились
+                   
                 else:
                     st.error(f"Ошибка сервера: {response.text}")
+           
             except Exception as e:
                 st.error(f"Не удалось подключиться к бэкенду: {e}")
 
 # вкладка 2 : загрузка резюме
 with tab2:
-    st.header("Скоринг резюме")
+    st.header("Скиринг резюме")
 
-    # ввод ID вакансии и загрузка файла
-    vacancy_id = st.number_input("Введите ID вакансии для привязки", min_value=1, step=1)
-    uploaded_file = st.file_uploader("Выберите файл резюме", type=["pdf", "docx"])
+    if not vacancies_list:
+        st.info("Сначала создайте хотя бы одну вакансию на вкладке 'Создать вакансию'.")
+    else:
+        # формируем словарь для выпадающего списка: {"Название вакансии (ID: 1)": 1}
+        vacancy_options = {f"{v['title']} (ID: {v['id']})": v['id'] for v in vacancies_list}
 
-    if st.button("Запустить ИИ-анализ") and uploaded_file is not None:
-        with st.spinner("Локальная модель Qwen2.5-Coder анализирует резюме... Подождите..."):
-            # подготавливаем файл для отправки через multipart/form-data
-            files = {"file": (uploaded_file.name, uploaded_file.getvalue(), uploaded_file.type)}
+        # выпадающий список
+        selected_vac_name = st.selectbox("Выберите вакансию для привязки кандидата", options=list(vacancy_options.keys()), key="upload_box")
+        vacancy_id = vacancy_options[selected_vac_name]
+        
+        uploaded_file = st.file_uploader("Выберите файл резюме", type=["pdf", "docx"])
 
+        if st.button("Запустить ИИ-анализ") and uploaded_file is not None:
+            with st.spinner("Локальная модель Qwen2.5-Coder анализирует резюме... Подождите..."):
+                # подготавливаем файл для отправки через multipart/form-data
+                files = {"file": (uploaded_file.name, uploaded_file.getvalue(), uploaded_file.type)}
+
+                try:
+                    response = httpx.post(
+                        f"{FASTAPI_URL}/vacancies/{vacancy_id}/upload",
+                        files=files,
+                        timeout=60.0 # даем модели до 60 секунд на "подумать"
+                    )
+
+                    if response.status_code == 200:
+                        result = response.json()
+                        st.success("Анализ завершен успешно!")
+
+                        # красиво выводим карточку кандидата
+                        analysis = result["analysis"]
+
+                        st.subheader(f"Кандидат: {analysis['name']}")
+
+                        # цветной индекатор скоринга
+                        score = analysis["score"]
+                        if score >= 80:
+                            st.metric(label="Рейтинг соответсвия", value=f"{score} / 100", delta="Рекомендуется")
+                        elif score >= 50:
+                            st.metric(label="Рейтинг соответствия", value=f"{score} / 100", delta="Можно рассмотреть", delta_color="off")
+                        else:
+                            st.metric(label="Рейтинг соответствия", value=f"{score} / 100", delta="- Не подходит", delta_color="inverse")
+
+                        st.markdown("### 📝 Заключение ИИ:")
+                        st.info(analysis["summary"])
+
+                    else:
+                        st.error(f"Ошибка бэкенда: {response.json().get('detail', 'Неизвестная ошибка')}")
+                
+                except Exception as e:
+                    st.error(f"Ошибка при обработке: {e}")
+
+
+# вкладка 3: просмотр кандидатов
+with tab3:
+    st.header("Аналитиака по вакансии")
+
+    if not vacancies_list:
+        st.info("Нет созданных вакансий для отображения аналитики.")
+    else:
+        vacancy_options_3 = {f"{v['title']} (ID: {v['id']})": v['id'] for v in vacancies_list}
+        selected_vac_name_3 = st.selectbox("Выберите вакансию для просмотра результатов", options=list(vacancy_options_3.keys()), key="search_box")
+        search_vacancy_id = vacancy_options_3[selected_vac_name_3]
+
+        if st.button("Показать кандидатов"):
             try:
-                response = httpx.post(
-                    f"{FASTAPI_URL}/vacancies/{vacancy_id}/upload",
-                    files=files,
-                    timeout=60.0 # даем модели до 60 секунд на "подумать"
-                )
+                response = httpx.get(f"{FASTAPI_URL}/vacancies/{search_vacancy_id}/candidates")
 
                 if response.status_code == 200:
-                    result = response.json()
-                    st.success("Анализ завершен успешно!")
+                    candidates = response.json()
 
-                    # красиво выводим карточку кандидата
-                    analysis = result["analysis"]
-
-                    st.subheader(f"Кандидат: {analysis['name']}")
-
-                    # цветной индекатор скоринга
-                    score = analysis["score"]
-                    if score >= 80:
-                        st.metric(label="Рейтинг соответсвия", value=f"{score} / 100", delta="Рекомендуется")
-                    elif score >= 50:
-                        st.metric(label="Рейтинг соответствия", value=f"{score} / 100", delta="Можно рассмотреть", delta_color="off")
+                    if not candidates:
+                        st.info("В эту вакансию еще не загружали резюме.")
                     else:
-                        st.metric(label="Рейтинг соответствия", value=f"{score} / 100", delta="- Не подходит", delta_color="inverse")
+                        st.write(f"Найдено кандидатов: {len(candidates)}")
 
-                    st.markdown("### 📝 Заключение ИИ:")
-                    st.info(analysis["summary"])
+                        # переводим список словарей в красивую таблицу Streamlit
+                        for idx, candidate in enumerate(candidates):
+                            with st.expander(f"⭐ [Балл: {candidate['score']}/100] - {candidate['name']}"):
+                                st.markdown(f"**ID Кандидата в базе:** {candidate['id']}")
+                                st.markdown(f"**Рейтинг:** {candidate['score']} из 100")
+                                st.markdown("**Резюме HR-ИИ:**")
+                                st.info(candidate['summary'])
 
                 else:
-                    st.error(f"Ошибка бэкенда: {response.json().get('detail', 'Неизвестная ошибка')}")
+                    st.error(f"Ошибка: {response.json().get('detail', 'Вакансия не найдена')}")
             
             except Exception as e:
-                st.error(f"Ошибка при обработке: {e}")
+                st.error(f"Ошибка соединения с бэкендом: {e}")
