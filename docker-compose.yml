@@ -1,0 +1,29 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Backend.Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - sqlite_data:/app  # Чтобы база данных не стиралась при перезапуске контейнера
+    environment:
+      - DATABASE_URL=sqlite+aiosqlite:////app/hr_screener.db
+      - LOCAL_LLM_BASE_URL=http://host.docker.internal:11434/v1
+      - LOCAL_LLM_MODEL=qwen2.5-coder:3b
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    
+  frontend:
+    build:
+      context: .
+      dockerfile: Frontend.Dockerfile
+    ports:
+      - "8501:8501"
+    environment:
+      - FASTAPI_URL=http://backend:8000  
+      - backend
+
+volumes:
+  sqlite_data:  

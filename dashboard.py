@@ -2,8 +2,9 @@ import streamlit as st
 import httpx
 import pandas as pd
 import io
+import os
 
-FASTAPI_URL = "http://127.0.0.1:8000"
+FASTAPI_URL = os.getenv("FASTAPI_URL", "http://127.0.0.1:8000")
 
 st.set_page_config(page_title="AI HR Screener", layout = "wide")
 
