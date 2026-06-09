@@ -28,7 +28,7 @@ vacancies_list = fetch_vacancies()
 
 
 # разделяем интерфейс на две вкладки 
-tab1, tab2, tab3 = st.tabs(["🆕 Создать вакансию", "📄 Загрузить резюме", "📊 Список кандидатов"])
+tab1, tab2, tab3, tab4 = st.tabs(["🆕 Создать вакансию", "📄 Загрузить резюме", "📊 Список кандидатов", "A/B Сравнение"])
 
 # *********** вкладка 1: создание вакансии **********
 with tab1:
@@ -66,7 +66,7 @@ with tab1:
 
 # вкладка 2 : загрузка резюме
 with tab2:
-    st.header("Скиринг резюме")
+    st.header("Скрининг резюме")
 
     if not vacancies_list:
         st.info("Сначала создайте хотя бы одну вакансию на вкладке 'Создать вакансию'.")
@@ -96,13 +96,12 @@ with tab2:
                         result = response.json()
                         st.success("Анализ завершен успешно!")
 
-                        # красиво выводим карточку кандидата
-                        analysis = result["analysis"]
-
-                        st.subheader(f"Кандидат: {analysis['name']}")
+                        # Извлекаем ФИО напрямую из корня ответа бэкенда
+                        candidate_name = result.get("name") or "Не указано"
+                        st.subheader(f"Кандидат: {candidate_name}")
 
                         # цветной индекатор скоринга
-                        score = analysis["score"]
+                        score = result.get('score', 0)
                         if score >= 80:
                             st.metric(label="Рейтинг соответсвия", value=f"{score} / 100", delta="Рекомендуется")
                         elif score >= 50:
@@ -111,7 +110,7 @@ with tab2:
                             st.metric(label="Рейтинг соответствия", value=f"{score} / 100", delta="- Не подходит", delta_color="inverse")
 
                         st.markdown("### 📝 Заключение ИИ:")
-                        st.info(analysis["summary"])
+                        st.info(result.get("summary") or "Заключение отсутствует.")
 
                     else:
                         st.error(f"Ошибка бэкенда: {response.json().get('detail', 'Неизвестная ошибка')}")
@@ -220,3 +219,72 @@ with tab3:
             
             except Exception as e:
                 st.error(f"Ошибка соединения с бэкендом: {e}")
+
+    
+
+with tab4:
+    st.header("⚔️ Блиц-сравнение кандидатов (A/B Скрининг)")
+    st.markdown("Выберите двух соискателей из одной вакансии, чтобы сравнить их сильные и слабые стороны бок о бок.")
+
+    if not vacancies_list:
+        st.info("Нет вакансий для сравнения.")
+    else:
+        # Выбор вакансии
+        vacancy_options_4 = {f"{v['title']} (ID: {v['id']})": v['id'] for v in vacancies_list}
+        selected_vac_name_4 = st.selectbox("Выберите вакансию для сравнения соискателей", options=list(vacancy_options_4.keys()), key="compare_vac_box")
+        compare_vacancy_id = vacancy_options_4[selected_vac_name_4]
+
+        # Нам нужно загрузить список кандидатов для выбранной вакансии
+        try:
+            cands_response = httpx.get(f"{FASTAPI_URL}/vacancies/{compare_vacancy_id}/candidates")
+            if cands_response.status_code == 200:
+                all_candidates = cands_response.json()
+                
+                if len(all_candidates) < 2:
+                    st.warning("Для сравнения необходимо загрузить хотя бы 2 резюме по этой вакансии.")
+                else:
+                    # Создаем словари для выбора кандидатов
+                    cand_options = {f"⭐ [{c['score']}/100] — {c['name']} (ID: {c['id']})": c for c in all_candidates}
+                    
+                    # Две колонки для выбора соискателей
+                    col_left, col_right = st.columns(2)
+                    
+                    with col_left:
+                        st.subheader("Кандидат А")
+                        choice_a = st.selectbox("Выберите первого кандидата", options=list(cand_options.keys()), key="cand_a_box")
+                        cand_a = cand_options[choice_a]
+                        
+                    with col_right:
+                        st.subheader("Кандидат Б")
+                        # По умолчанию ставим второй элемент, чтобы они не были одинаковыми
+                        choice_b = st.selectbox("Выберите второго кандидата", options=list(cand_options.keys()), index=1, key="cand_b_box")
+                        cand_b = cand_options[choice_b]
+
+                    # Отображаем текущие карточки бок о бок для визуального контроля
+                    st.markdown("### Сравнение анкет:")
+                    c_panel_a, c_panel_b = st.columns(2)
+                    with c_panel_a:
+                        st.info(f"**{cand_a['name']}**\n\n**Балл:** {cand_a['score']}/100\n\n{cand_a['summary']}")
+                    with c_panel_b:
+                        st.info(f"**{cand_b['name']}**\n\n**Балл:** {cand_b['score']}/100\n\n{cand_b['summary']}")
+
+                    # Кнопка ИИ-анализа
+                    if st.button("⚔️ Сравнить силы кандидатов через ИИ"):
+                        if cand_a['id'] == cand_b['id']:
+                            st.error("Вы выбрали одного и того же кандидата. Пожалуйста, выберите разных людей.")
+                        else:
+                            with st.spinner("ИИ сопоставляет опыт и стек кандидатов... Пожалуйста, подождите."):
+                                comp_url = f"{FASTAPI_URL}/vacancies/{compare_vacancy_id}/compare?id1={cand_a['id']}&id2={cand_b['id']}"
+                                res = httpx.get(comp_url, timeout=50.0)
+                                
+                                if res.status_code == 200:
+                                    analysis_text = res.json().get("comparison", "")
+                                    st.markdown("---")
+                                    st.subheader("🤖 Вердикт Искусственного Интеллекта:")
+                                    st.success(analysis_text)
+                                else:
+                                    st.error("Не удалось получить аналитику сравнения от бэкенда.")
+            else:
+                st.error("Не удалось загрузить список кандидатов.")
+        except Exception as e:
+            st.error(f"Ошибка связи с сервером: {e}")

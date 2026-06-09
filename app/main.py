@@ -40,7 +40,7 @@ async def create_vacancy(vacancy_data: VacancyCreate, db:AsyncSession = Depends(
 
 
 # 2. Эндпоинт загрузки и парсинг резюме (Пока без ИИ, просто проверяем чтение текста!)
-@app.post("/vacancies/{vacancy_id}/upload")
+@app.post("/vacancies/{vacancy_id}/upload", response_model=CandidateResponse)
 async def upload_cv(
     vacancy_id: int,
     file: UploadFile = File(...),
@@ -76,15 +76,16 @@ async def upload_cv(
         await db.commit()
         await db.refresh(candidate)
 
-        return{
-            "status": "Успешно обработан ИИ!",
-            "candidate_id": candidate.id,
-            "analysis": {
-                "name": candidate.name,
-                "score": candidate.score,
-                "summary": candidate.summary
-            }
-        }
+        return candidate
+    # {
+    #         "status": "Успешно обработан ИИ!",
+    #         "candidate_id": candidate.id,
+    #         "analysis": {
+    #             "name": candidate.name,
+    #             "score": candidate.score,
+    #             "summary": candidate.summary
+    #         }
+    #     }
     
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -115,3 +116,38 @@ async def get_all_vacancies(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Vacancy))
     return result.scalars().all()
 
+
+@app.get("/vacancies/{vacancy_id}/compare")
+async def compare_candidates_endpoint(
+    vacancy_id: int,
+    id1: int,
+    id2: int,
+    db: AsyncSession = Depends(get_db)
+):
+    # проверяем вакансию
+    vac_result = await db.execute(select(Vacancy).where(Vacancy.id == vacancy_id))
+    vacancy = vac_result.scalar_one_or_none()
+
+    if not vacancy:
+        raise HTTPException(status_code=404, detail="Вакансия не найдена")
+    
+    # достаем первого клиента
+    c1_result = await db.execute(select(Candidate).where(Candidate.id == id1, Candidate.vacancy_id == vacancy_id))
+    cand1 = c1_result.scalar_one_or_none()
+
+    # достаем второго кандидата
+    c2_result = await db.execute(select(Candidate).where(Candidate.id == id2, Candidate.vacancy_id == vacancy_id))
+    cand2 = c2_result.scalar_one_or_none()
+
+    if not cand1 or not cand2:
+        raise HTTPException(status_code=404, detail="Один или оба кандидата не найдены в этой вакансии")
+    
+    # Превращаем объекты SQLAlchemy в словари для сервиса
+    c1_dict = {"name": cand1.name, "score": cand1.score, "summary": cand1.summary}
+    c2_dict = {"name": cand2.name, "score": cand2.score, "summary": cand2.summary}
+
+    # Вызываем ИИ-сравнение
+    from app.services import compare_two_candidates
+    comparison_result = await compare_two_candidates(vacancy.requirements, c1_dict, c2_dict)
+
+    return {"comparison": comparison_result}

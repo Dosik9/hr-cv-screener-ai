@@ -7,15 +7,18 @@ from app.config import settings
 from app.schemas import LLMScoreResponse
 
 def extract_text_from_pdf(file_bytes: bytes) -> str:
-    # вытаскивает текст из PDF файла
+    # вытаскивает текст из PDF файла с постраничной разметкой для ИИ
     pdf_file = io.BytesIO(file_bytes)
     reader = PdfReader(pdf_file)
-    text = ""
-    for page in reader.pages:
+    extracted_pages = []
+    
+    for page_num, page in enumerate(reader.pages):
         page_text = page.extract_text()
         if page_text:
-            text += page_text + "\n"
-    return text.strip()
+            # Оборачиваем текст каждой страницы в маркеры
+            extracted_pages.append(f"--- СТРАНИЦА {page_num + 1} ---\n{page_text}")
+            
+    return "\n\n".join(extracted_pages).strip()
 
 
 def extract_text_from_docx(file_bytes: bytes) -> str:
@@ -109,3 +112,38 @@ async def analyze_cv_with_llm(cv_text: str, vacancy_requirements: str) -> LLMSco
         )
 
 
+async def compare_two_candidates(vacancy_reqs: str, cand1: dict, cand2: dict) -> str:
+    """
+    Просит модель Ollama сравнить двух кандидатов бок о бок 
+    в контексте требований вакансии через общий llm_client.
+    """
+    system_prompt = (
+        "Ты — опытный IT-рекрутер и эксперт по подбору персонала.\n"
+        "Твоя задача — сделать строгое, объективное сравнение двух кандидатов бок о бок.\n"
+        "Пиши кратко, ёмко (до 5-6 предложений), без лишних приветствий и вступлений."
+    )
+
+    user_content = (
+        f"ТРЕБОВАНИЯ ВАКАНСИИ:\n{vacancy_reqs}\n\n"
+        f"КАНДИДАТ 1:\nИмя: {cand1['name']}\nОценка: {cand1['score']}/100\nРезюме: {cand1['summary']}\n\n"
+        f"КАНДИДАТ 2:\nИмя: {cand2['name']}\nОценка: {cand2['score']}/100\nРезюме: {cand2['summary']}\n\n"
+        f"ЗАДАЧА:\n"
+        f"1. В чем ключевое отличие их навыков?\n"
+        f"2. Кто из них объективно сильнее подходит под стек вакансии и почему?"
+    )
+
+    try:
+        response = await llm_client.chat.completions.create(
+            model=settings.LOCAL_LLM_MODEL,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content}
+            ],
+            temperature=0.3
+        )
+
+        return response.choices[0].message.content.strip()
+    
+    except Exception as e:
+        print(f"Ошибка при работе ИИ-сравнения: {e}")
+        return f"Не удалось получить корректный аналитический ответ от ИИ. Ошибка: {str(e)}"
